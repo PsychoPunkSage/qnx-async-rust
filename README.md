@@ -124,7 +124,8 @@ setup: [`bench/results/20261126-151202-setup.txt`](bench/results/20261126-151202
 ## Repository layout
 
 ```
-ci/qnx-runner.sh          cargo runner: copy a binary to the target over SSH and run it
+ci/                       QNX test recipe (README.md) and cargo runner (qnx-runner.sh)
+codelab/                  codelab: async Rust and tokio on QNX 8, poll() vs ionotify
 prototype/ionotify-proto  go/no-go checks of ionotify(), pulses and MsgRegisterEvent()
 bench/                    mio and tokio echo servers, std load client, run.sh matrix, plot.py, results/
 patches/                  tokio 1.54.1 with target_os = "qnx" support, used by bench/
