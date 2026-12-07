@@ -1,0 +1,285 @@
+
+<!doctype html>
+
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, minimum-scale=1.0, initial-scale=1.0, user-scalable=yes">
+  <meta name="theme-color" content="#4F7DC9">
+  <meta charset="UTF-8">
+  <title>Async Rust on QNX 8: tokio with a native ionotify backend</title>
+  <link rel="stylesheet" href="//fonts.googleapis.com/css?family=Source+Code+Pro:400|Roboto:400,300,400italic,500,700|Roboto+Mono">
+  <link rel="stylesheet" href="//fonts.googleapis.com/icon?family=Material+Icons">
+  <link rel="stylesheet" href="https://storage.googleapis.com/claat-public/codelab-elements.css">
+  <style>
+    .success {
+      color: #1e8e3e;
+    }
+    .error {
+      color: red;
+    }
+  </style>
+</head>
+<body>
+  <google-codelab-analytics gaid="UA-49880327-14" ga4id=""></google-codelab-analytics>
+  <google-codelab codelab-gaid=""
+                  codelab-ga4id=""
+                  id="async-rust-on-qnx"
+                  title="Async Rust on QNX 8: tokio with a native ionotify backend"
+                  environment="web"
+                  feedback-link="https://github.com/PsychoPunkSage/qnx-async-rust/issues">
+    
+      <google-codelab-step label="Overview" duration="2">
+        <p><a href="https://tokio.rs" target="_blank">tokio</a> is the async runtime most Rust network code runs on. Under it sits <a href="https://github.com/tokio-rs/mio" target="_blank">mio</a>, which asks the OS which sockets are ready. On QNX, mio uses <code>poll()</code>, and QNX&#39;s <code>poll()</code> checks <strong>every</strong> registered socket on every wakeup, idle ones included.</p>
+<p>A native QNX selector for mio, built on <code>ionotify()</code> and pulses, removes that cost (<a href="https://github.com/tokio-rs/mio/pull/2056" target="_blank">tokio-rs/mio#2056</a>).</p>
+<h2 is-upgraded>What you&#39;ll do</h2>
+<ul>
+<li>Build Rust std for QNX 8 and run a binary on a QEMU target</li>
+<li>Run a tokio echo server on QNX</li>
+<li>Measure it on mio&#39;s <code>poll()</code> selector and on the <code>ionotify()</code> selector</li>
+</ul>
+<h2 is-upgraded>What you&#39;ll need</h2>
+<ul>
+<li>A Linux x86_64 host with QEMU and KVM</li>
+<li>QNX SDP 8.0 (<a href="https://www.qnx.com/products/everywhere/" target="_blank">free QNX Everywhere licence</a>)</li>
+<li>Basic Rust and shell</li>
+</ul>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Set up the host" duration="10">
+        <p>Install QNX SDP 8.0 with the QNX Software Center. This codelab assumes <code>~/qnx800</code>.</p>
+<p>Install Rust nightly with the std source. The QNX 8 targets are tier 3, so there is no prebuilt std; cargo builds it from source.</p>
+<pre><code language="language-sh" class="language-sh">rustup toolchain install nightly --component rust-src
+</code></pre>
+<p>Every command below needs the SDP environment. <code>qnxsdp-env.sh</code> is a bash script, so run it from bash:</p>
+<pre><code language="language-sh" class="language-sh">source ~/qnx800/qnxsdp-env.sh
+</code></pre>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Boot a QNX 8 VM" duration="10">
+        <p>Create an SSH key and an x86_64 QEMU image with <code>mkqnximage</code>:</p>
+<pre><code language="language-sh" class="language-sh">ssh-keygen -t ed25519 -f ~/.ssh/qnx_vm -N &#39;&#39;
+mkdir -p ~/vm/qnxvm &amp;&amp; cd ~/vm/qnxvm
+mkqnximage --type=qemu --arch=x86_64 --cpu=4 --ram=2G --data-size=1000 \
+  --hostname=qnxvm --ssh-ident=$HOME/.ssh/qnx_vm.pub --run=-h
+mkqnximage --getip
+</code></pre>
+<p>Add the VM to <code>~/.ssh/config</code>, using the address <code>--getip</code> printed:</p>
+<pre><code>Host qnx
+    Hostname &lt;VM address&gt;
+    User root
+    IdentityFile ~/.ssh/qnx_vm
+</code></pre>
+<p>Check it:</p>
+<pre><code language="language-sh" class="language-sh">ssh qnx uname -a
+</code></pre>
+<pre><code>QNX qnxvm 8.0.0 ... x86pc x86_64
+</code></pre>
+<p>Stop the VM with <code>mkqnximage --stop</code>; start it again with <code>cd ~/vm/qnxvm && mkqnximage --run=-h</code>.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Hello, QNX" duration="5">
+        <p>Get the runner script: cargo calls it to copy each binary to the VM over SSH and run it there.</p>
+<pre><code language="language-sh" class="language-sh">mkdir ~/async-qnx &amp;&amp; cd ~/async-qnx
+git clone https://github.com/PsychoPunkSage/qnx-async-rust
+cargo new hello &amp;&amp; cd hello
+</code></pre>
+<p>Create <code>.cargo/config.toml</code>:</p>
+<pre><code language="language-toml" class="language-toml">[build]
+target = &#34;x86_64-pc-qnx&#34;
+
+[unstable]
+build-std = [&#34;std&#34;, &#34;panic_abort&#34;]
+
+[target.x86_64-pc-qnx]
+runner = &#34;../qnx-async-rust/ci/qnx-runner.sh&#34;
+</code></pre>
+<p>Run it:</p>
+<pre><code language="language-sh" class="language-sh">cargo +nightly run
+</code></pre>
+<pre><code>     Running `.../qnx-async-rust/ci/qnx-runner.sh target/x86_64-pc-qnx/debug/hello`
+Hello, world!
+</code></pre>
+<p>The first build compiles std, so it takes a minute. The SDP provides the linker; no other config is needed.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="A tokio echo server" duration="10">
+        <p>The program starts a one-thread tokio echo server, opens <code>N</code> idle client connections, then times 20,000 round trips of 64 bytes on one more connection.</p>
+<pre><code language="language-sh" class="language-sh">cd ~/async-qnx
+cargo new echo &amp;&amp; cd echo
+cp -r ../hello/.cargo .
+</code></pre>
+<p><code>Cargo.toml</code>:</p>
+<pre><code language="language-toml" class="language-toml">[package]
+name = &#34;echo&#34;
+version = &#34;0.1.0&#34;
+edition = &#34;2021&#34;
+
+[dependencies]
+tokio = { version = &#34;1&#34;, features = [&#34;rt&#34;, &#34;net&#34;, &#34;io-util&#34;] }
+
+[patch.crates-io]
+# mio with the ionotify selector (tokio-rs/mio#2056)
+mio = { git = &#34;https://github.com/PsychoPunkSage/mio&#34;, branch = &#34;qnx-ionotify&#34; }
+# tokio and socket2 releases don&#39;t know target_os = &#34;qnx&#34; yet
+tokio = { path = &#34;../qnx-async-rust/patches/tokio-1.54.1&#34; }
+socket2 = { git = &#34;https://github.com/rust-lang/socket2&#34;, rev = &#34;b6c3b8e&#34; }
+</code></pre>
+<p>The QNX 8 targets have <code>target_os = "qnx"</code>. Released tokio, socket2 and mio only know QNX 7&#39;s <code>"nto"</code>, hence the patches.</p>
+<p><code>src/main.rs</code>:</p>
+<pre><code language="language-rust" class="language-rust">use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Instant;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const ROUNDS: usize = 20_000;
+
+fn main() -&gt; std::io::Result&lt;()&gt; {
+    let idle: usize = std::env::args().nth(1).map_or(0, |n| n.parse().unwrap());
+
+    // Echo server: a one-thread tokio runtime, one task per connection.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+    let listener = rt.block_on(TcpListener::bind(&#34;127.0.0.1:0&#34;))?;
+    let addr = listener.local_addr()?;
+    std::thread::spawn(move || rt.block_on(serve(listener)));
+
+    // Idle clients: connected, never used.
+    let _idle: Vec&lt;TcpStream&gt; = (0..idle)
+        .map(|_| TcpStream::connect(addr))
+        .collect::&lt;Result&lt;_, _&gt;&gt;()?;
+
+    // One active client: 64-byte ping-pong, timed.
+    let mut conn = TcpStream::connect(addr)?;
+    conn.set_nodelay(true)?;
+    let mut buf = [0u8; 64];
+    let mut lat = Vec::with_capacity(ROUNDS);
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        let t = Instant::now();
+        conn.write_all(&amp;buf)?;
+        conn.read_exact(&amp;mut buf)?;
+        lat.push(t.elapsed());
+    }
+    let rps = ROUNDS as f64 / start.elapsed().as_secs_f64();
+    lat.sort();
+    println!(
+        &#34;{idle} idle: {rps:.0} req/s, p50 {:?}, p99 {:?}&#34;,
+        lat[ROUNDS / 2],
+        lat[ROUNDS * 99 / 100]
+    );
+    Ok(())
+}
+
+async fn serve(listener: TcpListener) -&gt; std::io::Result&lt;()&gt; {
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        stream.set_nodelay(true)?;
+        tokio::spawn(async move {
+            let mut buf = vec![0; 4096];
+            while let Ok(n @ 1..) = stream.read(&amp;mut buf).await {
+                if stream.write_all(&amp;buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+}
+</code></pre>
+<p>Run it with no idle connections, then with 200:</p>
+<pre><code language="language-sh" class="language-sh">cargo +nightly run --release -- 0
+cargo +nightly run --release -- 200
+</code></pre>
+<p>The clients use std blocking sockets, so only the server&#39;s sockets are registered with mio. Each registration uses one QNX registered event, capped per process by <code>RLIMIT_SIGEVENT_NP</code> (256 by default), so stay under about 250 connections or raise the limit.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="poll() vs ionotify" duration="5">
+        <p>On QNX the build above uses the ionotify selector. Build the same code on mio&#39;s <code>poll()</code> selector into a separate target directory:</p>
+<pre><code language="language-sh" class="language-sh">export RUSTFLAGS=&#34;--cfg mio_unsupported_force_poll_poll&#34;
+export CARGO_TARGET_DIR=target/poll
+cargo +nightly run --release -- 0
+cargo +nightly run --release -- 200
+unset RUSTFLAGS CARGO_TARGET_DIR
+</code></pre>
+<p>One example run on a 4-vCPU QEMU VM:</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Selector</p>
+</td><td colspan="1" rowspan="1"><p>Idle connections</p>
+</td><td colspan="1" rowspan="1"><p>Requests/s</p>
+</td><td colspan="1" rowspan="1"><p>p50</p>
+</td><td colspan="1" rowspan="1"><p>p99</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>poll</p>
+</td><td colspan="1" rowspan="1"><p>0</p>
+</td><td colspan="1" rowspan="1"><p>12.8k</p>
+</td><td colspan="1" rowspan="1"><p>74 µs</p>
+</td><td colspan="1" rowspan="1"><p>190 µs</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>poll</p>
+</td><td colspan="1" rowspan="1"><p>200</p>
+</td><td colspan="1" rowspan="1"><p>3.1k</p>
+</td><td colspan="1" rowspan="1"><p>245 µs</p>
+</td><td colspan="1" rowspan="1"><p>881 µs</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>ionotify</p>
+</td><td colspan="1" rowspan="1"><p>0</p>
+</td><td colspan="1" rowspan="1"><p>13.7k</p>
+</td><td colspan="1" rowspan="1"><p>65 µs</p>
+</td><td colspan="1" rowspan="1"><p>204 µs</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>ionotify</p>
+</td><td colspan="1" rowspan="1"><p>200</p>
+</td><td colspan="1" rowspan="1"><p>13.8k</p>
+</td><td colspan="1" rowspan="1"><p>66 µs</p>
+</td><td colspan="1" rowspan="1"><p>154 µs</p>
+</td></tr>
+</table>
+<p>Absolute numbers depend on the VM; compare runs from the same session. With <code>poll()</code>, 200 idle connections cut throughput about 4×. With ionotify they have no measurable cost.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="How the ionotify selector works" duration="3">
+        <ul>
+<li><strong><code>poll()</code></strong>: each wakeup asks the resource manager (<code>io-sock</code>) about every registered fd, then disarms them all. Cost grows with the number of fds.</li>
+<li><strong>ionotify</strong>: each fd gets a pulse event (<code>MsgRegisterEvent</code>) whose value names its slot, armed with <code>ionotify(fd, _NOTIFY_ACTION_POLLARM, ...)</code>. <code>io-sock</code> sends the pulse when that fd becomes ready.</li>
+<li>mio&#39;s <code>select</code> waits in <code>MsgReceivePulse</code> on a private channel, so a wakeup costs the same however many fds are registered.</li>
+<li>Delivery disarms, so each pulsed fd is armed again on the next <code>select</code>; if it is still ready, <code>POLLARM</code> says so right away and mio reports it again.</li>
+<li>mio&#39;s <code>Waker</code> is a pulse on the same channel.</li>
+</ul>
+<pre><code>fd ── ionotify(POLLARM) ──&gt; io-sock ── pulse ──&gt; channel ──&gt; mio select ──&gt; tokio
+</code></pre>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Going further" duration="2">
+        <ul>
+<li><strong>Full benchmark</strong> (mio and tokio, 10 to 1000 connections, CPU included): <code>qnx-async-rust/bench/run.sh</code>. Results are in the <a href="https://github.com/PsychoPunkSage/qnx-async-rust" target="_blank">qnx-async-rust README</a>.</li>
+<li><strong>Run mio&#39;s test suite on QNX:</strong><a href="https://github.com/PsychoPunkSage/qnx-async-rust/blob/main/ci/README.md" target="_blank"><code>ci/README.md</code></a>.</li>
+<li><strong>Upstream:</strong> issue <a href="https://github.com/tokio-rs/mio/issues/1902" target="_blank">tokio-rs/mio#1902</a>, <code>target_os = "qnx"</code> support <a href="https://github.com/tokio-rs/mio/pull/2053" target="_blank">tokio-rs/mio#2053</a>, ionotify selector <a href="https://github.com/tokio-rs/mio/pull/2056" target="_blank">tokio-rs/mio#2056</a>.</li>
+</ul>
+
+
+      </google-codelab-step>
+    
+  </google-codelab>
+
+  <script src="https://storage.googleapis.com/claat-public/native-shim.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/custom-elements.min.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/prettify.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/codelab-elements.js"></script>
+  <script src="//support.google.com/inapp/api.js"></script>
+
+</body>
+</html>

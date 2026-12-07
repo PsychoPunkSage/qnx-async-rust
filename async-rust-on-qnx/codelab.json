@@ -1,0 +1,26 @@
+{
+  "environment": "web",
+  "format": "html",
+  "prefix": "https://storage.googleapis.com",
+  "mainga": "UA-49880327-14",
+  "updated": "2026-12-06T00:20:42+05:30",
+  "id": "async-rust-on-qnx",
+  "duration": 47,
+  "title": "Async Rust on QNX 8: tokio with a native ionotify backend",
+  "authors": "PsychoPunkSage",
+  "summary": "Build Rust std for QNX 8, run a tokio echo server on a QEMU target, and compare mio’s poll() selector with its native ionotify() selector",
+  "source": "codelab/async-rust-on-qnx/async-rust-on-qnx.md",
+  "theme": "",
+  "status": [
+    "draft"
+  ],
+  "category": [
+    "porting\u0026opensource",
+    "gettingstarted"
+  ],
+  "tags": [
+    "intermediate"
+  ],
+  "feedback": "https://github.com/PsychoPunkSage/qnx-async-rust/issues",
+  "url": "async-rust-on-qnx"
+}
