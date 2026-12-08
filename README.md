@@ -23,6 +23,8 @@ wakeup therefore grows with the number of open connections, idle ones included.
 
 ## What the selector does
 
+![fd → ionotify(POLLARM) → io-sock → pulse carrying the slot index → private channel → selector → token](img/ionotify-flow.png)
+
 - One private channel per `Poll`, plus a side-channel connection to it.
 - Each registered fd gets a pulse event (`MsgRegisterEvent`) whose value is its
   slot index, armed with `ionotify(_NOTIFY_ACTION_POLLARM)`. The resource
@@ -114,7 +116,7 @@ setup: [`bench/results/20261126-151202-setup.txt`](bench/results/20261126-151202
   | Run (release)         | Echoed   | Events  | Waker events / wakes | Readable events with nothing to read | Result |
   | --------------------- | -------- | ------- | -------------------- | ------------------------------------ | ------ |
   | 10 s, 100 connections | 1.8 GiB  | 112 432 | 970 / 970            | 0                                    | pass   |
-  | 60 s, 200 connections | 10.4 GiB | 698 576 | 5 757 / 5 757        | 0                                    | pass   |
+  | 60 s, 200 connections | 12.2 GiB | 814 986 | 5 787 / 5 787        | 0                                    | pass   |
 
 - **Event limit**: each registration uses one registered event, capped by
   `RLIMIT_SIGEVENT_NP` (256 by default). Past it, `register` fails with
@@ -126,6 +128,7 @@ setup: [`bench/results/20261126-151202-setup.txt`](bench/results/20261126-151202
 ```
 ci/                       QNX test recipe (README.md) and cargo runner (qnx-runner.sh)
 codelab/                  codelab: async Rust and tokio on QNX 8, poll() vs ionotify
+img/                      diagram of the selector's event flow
 prototype/ionotify-proto  go/no-go checks of ionotify(), pulses and MsgRegisterEvent()
 bench/                    mio and tokio echo servers, std load client, run.sh matrix, plot.py, results/
 patches/                  tokio 1.54.1 with target_os = "qnx" support, used by bench/
