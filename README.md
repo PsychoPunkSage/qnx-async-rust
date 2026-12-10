@@ -161,3 +161,9 @@ export CARGO_TARGET_X86_64_PC_QNX_RUNNER=$PWD/ci/qnx-runner.sh
 `ALWAYS_WRITABLE=1` in the mio server's environment registers every connection
 for reading and writing, as tokio does, instead of reading only. Comparing the
 two isolates the read+write re-registration cost described under Results.
+
+## License
+
+MIT, see [LICENSE](LICENSE). `patches/tokio-1.54.1/` is a modified copy of
+[tokio](https://github.com/tokio-rs/tokio) and keeps tokio's own MIT license
+([patches/tokio-1.54.1/LICENSE](patches/tokio-1.54.1/LICENSE)).
